@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gravity Mirror Game</title>
+<style>
+  body {
+    margin: 0;
+    background: #0a0f1c;
+    font-family: Arial, "Noto Kufi Arabic";
+    color: #fff;
+  }
+  .wrap {
+    padding: 10px;
+    max-width: 900px;
+    margin: auto;
+  }
+  h1 {
+    margin: 0;
+    font-size: 22px;
+    color: #4df7aa;
+  }
+  #gameBox {
+    margin-top: 14px;
+    background: #111827;
+    border-radius: 12px;
+    padding: 12px;
+  }
+  canvas {
+    width: 100%;
+    height: 480px;
+    background: linear-gradient(#0f2737, #09131d);
+    border-radius: 10px;
+  }
+  .controls {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 10px;
+  }
+  .pill {
+    background: rgba(255,255,255,0.06);
+    padding: 6px 12px;
+    border-radius: 16px;
+    font-size: 14px;
+  }
+  .tpanel {
+    display: none;
+    margin-top: 10px;
+    gap: 10px;
+    justify-content: center;
+  }
+  .tpanel button {
+    padding: 14px;
+    background: #03583e;
+    border: none;
+    border-radius: 10px;
+    color: #fff;
+    font-size: 16px;
+  }
+  @media (max-width:700px){
+    .tpanel { display: flex; }
+  }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <h1>لعبة الانعكاس — Gravity Mirror</h1>
+
+  <div id="gameBox">
+    <canvas id="game"></canvas>
+
+    <div class="controls">
+      <div style="display:flex; gap:6px">
+        <div class="pill">النتيجة: <span id="score">0</span></div>
+        <div class="pill">المستوى: <span id="level">1</span></div>
+        <div class="pill">حياة: <span id="lives">3</span></div>
+      </div>
+
+      <div style="display:flex; gap:8px">
+        <button id="flipBtn" class="pill">قلب الجاذبية</button>
+        <button id="restart" class="pill">إعادة</button>
+      </div>
+    </div>
+
+    <div class="tpanel">
+      <button id="tJump">قفز</button>
+      <button id="tFlip">قلب</button>
+    </div>
+
+  </div>
+</div>
+
+<script>
+// ===========================
+// إعداد الكانفس
+// ===========================
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+let W, H;
+
+function resize(){
+  W = canvas.width = canvas.clientWidth * devicePixelRatio;
+  H = canvas.height = canvas.clientHeight * devicePixelRatio;
+  ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
+}
+resize();
+window.addEventListener("resize", resize);
+
+// ===========================
+// بيانات اللعبة
+// ===========================
+let game = {
+  score: 0,
+  level: 1,
+  lives: 3,
+  running: true,
+  gravityDown: true,
+  speed: 2,
+  tick: 0
+};
+
+const scoreEl = document.getElementById("score");
+const levelEl = document.getElementById("level");
+const livesEl = document.getElementById("lives");
+
+// ===========================
+// اللاعب
+// ===========================
+class Player {
+  constructor(x,y,color){
+    this.x = x;
+    this.y = y;
+    this.r = 18;
+    this.vy = 0;
+    this.color = color;
+  }
+  update(dt, gravDown, limit){
+    this.vy += (gravDown ? 1 : -1) * 0.9 * dt * 60;
+    this.y += this.vy * dt * 60;
+
+    if(gravDown){
+      if(this.y + this.r > limit){
+        this.y = limit - this.r;
+        this.vy = 0;
+      }
+    } else {
+      if(this.y - this.r < limit){
+        this.y = limit + this.r;
+        this.vy = 0;
+      }
+    }
+  }
+  draw(){
+    ctx.beginPath();
+    ctx.fillStyle = this.color;
+    ctx.arc(this.x, this.y, this.r, 0, Math.PI*2);
+    ctx.fill();
+  }
+}
+
+// عناصر اللعبة
+class Star {
+  constructor(x,y){
+    this.x=x; this.y=y;
+    this.r = 10;
+    this.collected = false;
+  }
+  update(dx){ this.x -= dx; }
+  draw(){
+    if(this.collected) return;
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    ctx.fillStyle = "#ffd86b";
+    ctx.beginPath();
+    for(let i=0;i<5;i++){
+      ctx.lineTo(Math.cos(i*1.26)*this.r, Math.sin(i*1.26)*this.r);
+    }
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+class Obs {
+  constructor(x,y){
+    this.x=x; this.y=y;
+    this.w = 40; this.h = 40;
+  }
+  update(dx){ this.x -= dx; }
+  draw(){
+    ctx.fillStyle="#ff4c4c";
+    ctx.fillRect(this.x-this.w/2, this.y-this.h/2, this.w, this.h);
+  }
+}
+
+// ===========================
+// عناصر اللعبة الأساسية
+// ===========================
+let p1, p2;
+let stars = [];
+let obs = [];
+
+function resetGame(){
+  game.score = 0;
+  game.level = 1;
+  game.lives = 3;
+  game.running = true;
+  game.speed = 2;
+  game.tick = 0;
+
+  p1 = new Player(120, H/2, "#00e09d");
+  p2 = new Player(W/devicePixelRatio - 120, H/4, "#4df7aa");
+
+  stars = [];
+  obs = [];
+
+  for(let i=0;i<6;i++){
+    let x = canvas.clientWidth + i*200;
+    let y = 80 + Math.random()*(canvas.clientHeight-160);
+    stars.push( new Star(x,y) );
+    if(Math.random() < 0.5)
+      obs.push( new Obs(x+100, Math.random() < 0.5 ? canvas.clientHeight-40:40 ) );
+  }
+
+  updateHUD();
+}
+
+function updateHUD(){
+  scoreEl.textContent = game.score;
+  levelEl.textContent = game.level;
+  livesEl.textContent = game.lives;
+}
+
+// ===========================
+// وظائف الفيزياء
+// ===========================
+function dist(x1,y1,x2,y2){ return Math.hypot(x1-x2,y1-y2); }
+
+function hitPlayer(){
+  game.lives--;
+  updateHUD();
+  p1.vy = game.gravityDown ? -12 : 12;
+  
+  if(game.lives <= 0){
+    game.running=false;
+    setTimeout(()=>{ alert("انتهت اللعبة!\nنتيجتك: "+game.score); }, 200);
+  }
+}
+
+// ===========================
+// التحديث
+// ===========================
+let last = performance.now();
+function loop(t){
+  let dt = (t - last)/1000;
+  if(dt>0.1) dt = 0.1;
+  last = t;
+
+  if(game.running) update(dt);
+  render();
+
+  requestAnimationFrame(loop);
+}
+
+function update(dt){
+  game.tick++;
+
+  p1.update(dt, game.gravityDown, game.gravityDown?canvas.clientHeight-20:20);
+  p2.update(dt, !game.gravityDown, !game.gravityDown?canvas.clientHeight-20:20);
+
+  let dx = game.speed * 60 * dt;
+
+  stars.forEach(s=>s.update(dx));
+  obs.forEach(o=>o.update(dx));
+
+  stars = stars.filter(s=>s.x>-50);
+  obs = obs.filter(o=>o.x>-80);
+
+  if(Math.random()<0.03){
+    let x = canvas.clientWidth + 60;
+    let y = 40 + Math.random()*(canvas.clientHeight-80);
+    stars.push(new Star(x,y));
+    if(Math.random()<0.5) obs.push(new Obs(x+80, Math.random()<0.5?canvas.clientHeight-40:40));
+  }
+
+  stars.forEach(s=>{
+    if(!s.collected && dist(s.x,s.y,p1.x,p1.y)<30){
+      s.collected=true;
+      game.score+=10;
+      updateHUD();
+    }
+    if(!s.collected && dist(s.x,s.y,p2.x,p2.y)<30){
+      s.collected=true;
+      game.score+=15;
+      updateHUD();
+    }
+  });
+
+  obs.forEach(o=>{
+    let inside1 = dist(p1.x,p1.y,o.x,o.y) < p1.r + 22;
+    let inside2 = dist(p2.x,p2.y,o.x,o.y) < p2.r + 22;
+    if(inside1 || inside2){
+      o.x=-100;
+      hitPlayer();
+    }
+  });
+
+  if(game.tick % 1000 === 0){
+    game.level++;
+    game.speed += 0.4;
+    updateHUD();
+  }
+}
+
+// ===========================
+// الرسم
+// ===========================
+function render(){
+  ctx.clearRect(0,0,W,H);
+
+  let g = ctx.createLinearGradient(0,0,0,canvas.clientHeight);
+  g.addColorStop(0,"#0b2030");
+  g.addColorStop(1,"#06101b");
+  ctx.fillStyle=g;
+  ctx.fillRect(0,0,canvas.clientWidth,canvas.clientHeight);
+
+  ctx.strokeStyle = "rgba(255,255,255,0.05)";
+  ctx.beginPath();
+  ctx.moveTo(canvas.clientWidth/2,0);
+  ctx.lineTo(canvas.clientWidth/2,canvas.clientHeight);
+  ctx.stroke();
+
+  stars.forEach(s=>s.draw());
+  obs.forEach(o=>o.draw());
+
+  p1.draw();
+  p2.draw();
+}
+
+// ===========================
+// تحكم الكيبورد + التاتش
+// ===========================
+function jump(){
+  p1.vy = game.gravityDown ? -12 : 12;
+  p2.vy = game.gravityDown ? 10 : -10;
+}
+
+function flip(){
+  game.gravityDown = !game.gravityDown;
+}
+
+window.addEventListener("keydown", e=>{
+  if(["w"," "].includes(e.key.toLowerCase()) || e.key==="ArrowUp")
+    jump();
+
+  if(e.key.toLowerCase()==="f")
+    flip();
+});
+
+document.getElementById("tJump").addEventListener("touchstart", jump);
+document.getElementById("tFlip").addEventListener("touchstart", flip);
+
+document.getElementById("flipBtn").onclick = flip;
+document.getElementById("restart").onclick = ()=>resetGame();
+
+// تشغيل اللعبة
+resetGame();
+requestAnimationFrame(loop);
+
+</script>
+
+</body>
+</html>
